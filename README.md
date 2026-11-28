@@ -6,7 +6,7 @@ Automate the activation / deactivation of a Jandy iAquaLink pool cleaning system
 
 | Path | Vercel Primitive | Purpose |
 | :--- | :--- | :--- |
-| [api/web.py](api/web.py) | Function (Fluid Compute) | Serves the live Tesla Energy & iAquaLink dashboard (`/`), `/api/status`, Pause/Start Schedule controls (`/scheduler/pause`, `/scheduler/resume`), `/.well-known/appspecific/com.tesla.3p.public-key.pem`, and optional `/oauth/*` setup routes. |
+| [app.py](app.py) | FastAPI Function | Serves the live Tesla Energy & iAquaLink dashboard (`/`), `/api/status`, Pause/Start Schedule controls (`/scheduler/pause`, `/scheduler/resume`), `/.well-known/appspecific/com.tesla.3p.public-key.pem`, and optional `/oauth/*` setup routes. |
 | [jobs.py](jobs.py) | Vercel Schedules (`@schedule`) | Code-declared Python schedules registered via `vercel-schedules`: `pool-on-solar.automation` (every 15 min, `America/Los_Angeles`) controls iAquaLink pool pumps & lights, and `pool-on-solar.analysis` (daily at `04:00`, `America/Los_Angeles`) pushes yesterday's power & energy history to BigQuery. |
 | [pool_on_solar/](pool_on_solar/) | Shared Python package | Config ([config.json](config.json)), Private Vercel Blob token store (`vercel.blob` for rotating Tesla OAuth tokens), Vercel Runtime Cache wrapper (`vercel.cache.RuntimeCache` for dashboard snapshots, Tesla site ID, schedule idempotency, and last-run status), official `vercel.schedules.sync` adapter (for pause/resume & schedule status), Tesla Fleet API client, automation, BigQuery analysis, and dashboard renderer. |
 

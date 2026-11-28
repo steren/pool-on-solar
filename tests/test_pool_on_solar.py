@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import datetime
-from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
+from http import cookies as http_cookies
 import importlib.util
+import inspect
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
-import threading
 import time
 import types
 import unittest
@@ -110,6 +110,126 @@ def _install_optional_stubs() -> None:
             sched_mod._registered = registered
             sys.modules['vercel.schedules'] = sched_mod
 
+    if 'fastapi' not in sys.modules:
+        try:
+            import fastapi  # noqa: F401
+        except ImportError:
+            fastapi_mod = types.ModuleType('fastapi')
+            responses_mod = types.ModuleType('fastapi.responses')
+
+            class _Response:
+                def __init__(self, content=b'', status_code=200, headers=None, media_type=None):
+                    if isinstance(content, str):
+                        self.body = content.encode('utf-8')
+                    elif isinstance(content, bytes):
+                        self.body = content
+                    else:
+                        self.body = b''
+                    self.status_code = status_code
+                    self.headers = {k.lower(): v for k, v in (headers or {}).items()}
+                    if media_type:
+                        self.headers['content-type'] = media_type
+                    self._set_cookies: list[str] = []
+
+                @property
+                def text(self) -> str:
+                    return self.body.decode('utf-8')
+
+                def json(self):
+                    return json.loads(self.text)
+
+                def set_cookie(self, key, value='', max_age=None, path='/', httponly=False, samesite='lax', secure=False):
+                    parts = [f'{key}={value}', f'Path={path}']
+                    if max_age is not None:
+                        parts.append(f'Max-Age={max_age}')
+                    if httponly:
+                        parts.append('HttpOnly')
+                    if samesite:
+                        parts.append(f'SameSite={samesite}')
+                    if secure:
+                        parts.append('Secure')
+                    self._set_cookies.append('; '.join(parts))
+                    self.headers['set-cookie'] = '; '.join(parts)
+
+                def delete_cookie(self, key, path='/'):
+                    self.set_cookie(key, '', max_age=0, path=path)
+
+            class _HTMLResponse(_Response):
+                def __init__(self, content='', status_code=200, headers=None):
+                    super().__init__(content=content, status_code=status_code, headers=headers, media_type='text/html; charset=utf-8')
+
+            class _PlainTextResponse(_Response):
+                def __init__(self, content='', status_code=200, headers=None):
+                    super().__init__(content=content, status_code=status_code, headers=headers, media_type='text/plain; charset=utf-8')
+
+            class _JSONResponse(_Response):
+                def __init__(self, content=None, status_code=200, headers=None):
+                    super().__init__(
+                        content=json.dumps(content),
+                        status_code=status_code,
+                        headers=headers,
+                        media_type='application/json',
+                    )
+
+            class _RedirectResponse(_Response):
+                def __init__(self, url, status_code=307, headers=None):
+                    merged = {'location': url, **(headers or {})}
+                    super().__init__(content=b'', status_code=status_code, headers=merged)
+
+            class _Request:
+                def __init__(self, method: str, target: str, headers=None):
+                    parsed = urlparse(target)
+                    self.method = method.upper()
+                    self.url = types.SimpleNamespace(path=parsed.path)
+                    self.headers = {k.lower(): v for k, v in (headers or {}).items()}
+                    self.query_params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    jar = http_cookies.SimpleCookie()
+                    if self.headers.get('cookie'):
+                        jar.load(self.headers['cookie'])
+                    self.cookies = {k: m.value for k, m in jar.items()}
+
+            class _FastAPI:
+                def __init__(self, **kwargs):
+                    self._routes: list[tuple[str, str, object]] = []
+
+                def get(self, path: str):
+                    def _dec(fn):
+                        self._routes.append(('GET', path, fn))
+                        return fn
+                    return _dec
+
+                def post(self, path: str):
+                    def _dec(fn):
+                        self._routes.append(('POST', path, fn))
+                        return fn
+                    return _dec
+
+                def _dispatch(self, method: str, target: str, headers=None) -> _Response:
+                    req = _Request(method, target, headers=headers)
+                    for route_method, route_path, fn in self._routes:
+                        if route_method != req.method:
+                            continue
+                        pattern = '^' + re.sub(r'\{([^/]+)\}', r'(?P<\1>[^/]+)', re.escape(route_path).replace(r'\{', '{').replace(r'\}', '}')) + '$'
+                        match = re.match(pattern, req.url.path)
+                        if match:
+                            sig = inspect.signature(fn)
+                            kwargs = dict(match.groupdict())
+                            if 'request' in sig.parameters:
+                                kwargs['request'] = req
+                            return fn(**kwargs)
+                    return _PlainTextResponse('Not Found\n', status_code=404)
+
+            fastapi_mod.FastAPI = _FastAPI
+            fastapi_mod.Request = _Request
+            responses_mod.Response = _Response
+            responses_mod.HTMLResponse = _HTMLResponse
+            responses_mod.JSONResponse = _JSONResponse
+            responses_mod.PlainTextResponse = _PlainTextResponse
+            responses_mod.RedirectResponse = _RedirectResponse
+            fastapi_mod.responses = responses_mod
+            sys.modules['fastapi'] = fastapi_mod
+            sys.modules['fastapi.responses'] = responses_mod
+
 
 _install_optional_stubs()
 
@@ -203,19 +323,18 @@ class VercelConfigAndStorageTests(unittest.TestCase):
         self.assertEqual((REPO_ROOT / '.python-version').read_text(encoding='utf-8').strip(), '3.14')
         pyproject = (REPO_ROOT / 'pyproject.toml').read_text(encoding='utf-8')
         self.assertIn('>=3.14', pyproject)
+        self.assertIn('fastapi', pyproject)
         self.assertIn('vercel-schedules', pyproject)
 
         vcfg = json.loads((REPO_ROOT / 'vercel.json').read_text(encoding='utf-8'))
-        self.assertTrue(vcfg['fluid'])
         self.assertIn('schedules', vcfg)
         self.assertNotIn('crons', vcfg)
+        self.assertNotIn('rewrites', vcfg)
+        self.assertNotIn('functions', vcfg)
+        self.assertNotIn('fluid', vcfg)
         self.assertEqual(
             vcfg['schedules']['pool-on-solar'],
             {'root': '.', 'entrypoint': 'jobs'},
-        )
-        self.assertEqual(
-            vcfg['rewrites'],
-            [{'source': '/(.*)', 'destination': '/api/web'}],
         )
 
     def test_all_python_files_compile_without_syntax_errors(self):
@@ -618,8 +737,16 @@ class TeslaFleetAndAutomationTests(unittest.TestCase):
 class VercelWebAndJobFunctionsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.web_mod = _load_module('vercel_api_web', REPO_ROOT / 'api' / 'web.py')
+        cls.app_mod = _load_module('vercel_root_app', REPO_ROOT / 'app.py')
         cls.jobs_mod = _load_module('vercel_jobs', REPO_ROOT / 'jobs.py')
+
+    def _call_app(self, app_obj, method: str, target: str, headers=None):
+        if hasattr(app_obj, '_dispatch'):
+            return app_obj._dispatch(method, target, headers=headers)
+        from fastapi.testclient import TestClient
+
+        with TestClient(app_obj, follow_redirects=False) as client:
+            return client.request(method, target, headers=headers)
 
     def test_web_function_dashboard_schedule_toggle_public_key_and_oauth(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -691,7 +818,7 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
             ])
             pem = '-----BEGIN PUBLIC KEY-----\nTESTKEY\n-----END PUBLIC KEY-----\n'
 
-            handler_cls = self.web_mod.make_web_handler(
+            app_obj = self.app_mod.create_app(
                 config=cfg,
                 state_store=store,
                 collector=collector,
@@ -699,115 +826,101 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
                 http_client_factory=lambda: fake_http,
                 public_key_loader=lambda: pem,
             )
-            server = ThreadingHTTPServer(('127.0.0.1', 0), handler_cls)
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
-            port = server.server_address[1]
-            try:
-                conn = HTTPConnection('127.0.0.1', port)
 
+            with patch.dict(os.environ, {'DASHBOARD_ACCESS_TOKEN': 'my-gate', 'OAUTH_ENABLED': 'true'}):
                 # Public key stays accessible even with DASHBOARD_ACCESS_TOKEN set
-                with patch.dict(os.environ, {'DASHBOARD_ACCESS_TOKEN': 'my-gate', 'OAUTH_ENABLED': 'true'}):
-                    conn.request('GET', '/.well-known/appspecific/com.tesla.3p.public-key.pem')
-                    resp = conn.getresponse()
-                    self.assertEqual(resp.status, 200)
-                    self.assertEqual(resp.read().decode('utf-8'), pem)
+                resp = self._call_app(app_obj, 'GET', '/.well-known/appspecific/com.tesla.3p.public-key.pem')
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.text, pem)
 
-                    # Unauthenticated dashboard returns 401
-                    conn.request('GET', '/')
-                    resp = conn.getresponse()
-                    resp.read()
-                    self.assertEqual(resp.status, 401)
+                # Unauthenticated dashboard returns 401
+                resp = self._call_app(app_obj, 'GET', '/')
+                self.assertEqual(resp.status_code, 401)
 
-                    # ?token=... sets session cookie and redirects
-                    conn.request('GET', '/?token=my-gate')
-                    resp = conn.getresponse()
-                    resp.read()
-                    self.assertEqual(resp.status, 303)
-                    self.assertIn('pool_dashboard_session=my-gate', resp.getheader('Set-Cookie'))
+                # ?token=... sets session cookie and redirects
+                resp = self._call_app(app_obj, 'GET', '/?token=my-gate')
+                self.assertEqual(resp.status_code, 303)
+                self.assertIn('pool_dashboard_session=my-gate', resp.headers.get('set-cookie', ''))
 
-                    cookie_hdr = {'Cookie': 'pool_dashboard_session=my-gate'}
+                cookie_hdr = {'Cookie': 'pool_dashboard_session=my-gate'}
 
-                    # Dashboard renders Tesla Energy layout & plain-English schedule
-                    conn.request('GET', '/', headers=cookie_hdr)
-                    resp = conn.getresponse()
-                    html = resp.read().decode('utf-8')
-                    self.assertEqual(resp.status, 200)
-                    self.assertIn('SOLAR', html)
-                    self.assertIn('0.3 kW', html)
-                    self.assertIn('HOME', html)
-                    self.assertIn('4.2 kW', html)
-                    self.assertIn('POWERWALL · 2x', html)
-                    self.assertIn('0 kW · 97%', html)
-                    self.assertIn('GRID', html)
-                    self.assertIn('3.9 kW', html)
-                    self.assertIn('Runs every 15 minutes', html)
-                    self.assertIn('/scheduler/pause', html)
+                # Dashboard renders Tesla Energy layout & plain-English schedule
+                resp = self._call_app(app_obj, 'GET', '/', headers=cookie_hdr)
+                self.assertEqual(resp.status_code, 200)
+                html = resp.text
+                self.assertIn('SOLAR', html)
+                self.assertIn('0.3 kW', html)
+                self.assertIn('HOME', html)
+                self.assertIn('4.2 kW', html)
+                self.assertIn('POWERWALL · 2x', html)
+                self.assertIn('0 kW · 97%', html)
+                self.assertIn('GRID', html)
+                self.assertIn('3.9 kW', html)
+                self.assertIn('Runs every 15 minutes', html)
+                self.assertIn('/scheduler/pause', html)
 
-                    # Pause schedule invokes Vercel Schedules toggle with forwarded x-vercel-oidc-token
-                    conn.request(
-                        'POST',
-                        '/scheduler/pause',
-                        headers={
-                            **cookie_hdr,
-                            'Origin': f'http://127.0.0.1:{port}',
-                            'x-vercel-oidc-token': 'req-oidc-tok',
-                        },
-                    )
-                    resp = conn.getresponse()
-                    resp.read()
-                    self.assertEqual(resp.status, 303)
-                    self.assertEqual(toggled, [('pause', 'req-oidc-tok')])
+                # /api/status returns JSON snapshot
+                resp = self._call_app(app_obj, 'GET', '/api/status', headers=cookie_hdr)
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.json()['tesla']['solar_power'], 300)
 
-                    # OAuth partner registration + login + callback saves tokens into StateStore
-                    conn.request(
-                        'POST',
-                        '/oauth/register',
-                        headers={
-                            **cookie_hdr,
-                            'X-Forwarded-Host': 'hilo.steren.fr',
-                            'X-Forwarded-Proto': 'https',
-                            'Origin': 'https://hilo.steren.fr',
-                        },
-                    )
-                    resp = conn.getresponse()
-                    self.assertEqual(resp.status, 200)
-                    self.assertIn('hilo.steren.fr', resp.read().decode('utf-8'))
+                # Pause schedule invokes Vercel Schedules toggle with forwarded x-vercel-oidc-token
+                resp = self._call_app(
+                    app_obj,
+                    'POST',
+                    '/scheduler/pause',
+                    headers={
+                        **cookie_hdr,
+                        'Host': 'hilo.steren.fr',
+                        'Origin': 'https://hilo.steren.fr',
+                        'x-vercel-oidc-token': 'req-oidc-tok',
+                    },
+                )
+                self.assertEqual(resp.status_code, 303)
+                self.assertEqual(toggled, [('pause', 'req-oidc-tok')])
 
-                    conn.request(
-                        'GET',
-                        '/oauth/login',
-                        headers={
-                            **cookie_hdr,
-                            'X-Forwarded-Host': 'hilo.steren.fr',
-                            'X-Forwarded-Proto': 'https',
-                        },
-                    )
-                    resp = conn.getresponse()
-                    resp.read()
-                    self.assertEqual(resp.status, 302)
-                    state = parse_qs(urlparse(resp.getheader('Location')).query)['state'][0]
+                # OAuth partner registration + login + callback saves tokens into StateStore
+                resp = self._call_app(
+                    app_obj,
+                    'POST',
+                    '/oauth/register',
+                    headers={
+                        **cookie_hdr,
+                        'X-Forwarded-Host': 'hilo.steren.fr',
+                        'X-Forwarded-Proto': 'https',
+                        'Origin': 'https://hilo.steren.fr',
+                    },
+                )
+                self.assertEqual(resp.status_code, 200)
+                self.assertIn('hilo.steren.fr', resp.text)
 
-                    conn.request(
-                        'GET',
-                        f'/oauth/callback?code=NA_ok&state={state}',
-                        headers={
-                            'Cookie': f'pool_dashboard_session=my-gate; tesla_oauth_state={state}',
-                            'X-Forwarded-Host': 'hilo.steren.fr',
-                            'X-Forwarded-Proto': 'https',
-                        },
-                    )
-                    resp = conn.getresponse()
-                    body = resp.read().decode('utf-8')
-                    self.assertEqual(resp.status, 200)
-                    self.assertIn('2252243631420713', body)
-                    self.assertNotIn('secret-acc', body)
-                    self.assertEqual(store.get_json(TOKEN_STATE_KEY)['refresh_token'], 'secret-ref')
+                resp = self._call_app(
+                    app_obj,
+                    'GET',
+                    '/oauth/login',
+                    headers={
+                        **cookie_hdr,
+                        'X-Forwarded-Host': 'hilo.steren.fr',
+                        'X-Forwarded-Proto': 'https',
+                    },
+                )
+                self.assertEqual(resp.status_code, 302)
+                state = parse_qs(urlparse(resp.headers['location']).query)['state'][0]
 
-                conn.close()
-            finally:
-                server.shutdown()
-                server.server_close()
+                resp = self._call_app(
+                    app_obj,
+                    'GET',
+                    f'/oauth/callback?code=NA_ok&state={state}',
+                    headers={
+                        'Cookie': f'pool_dashboard_session=my-gate; tesla_oauth_state={state}',
+                        'X-Forwarded-Host': 'hilo.steren.fr',
+                        'X-Forwarded-Proto': 'https',
+                    },
+                )
+                self.assertEqual(resp.status_code, 200)
+                self.assertIn('2252243631420713', resp.text)
+                self.assertNotIn('secret-acc', resp.text)
+                self.assertEqual(store.get_json(TOKEN_STATE_KEY)['refresh_token'], 'secret-ref')
 
     def test_code_declared_schedule_jobs(self):
         import vercel.schedules as vs
