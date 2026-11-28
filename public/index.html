@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pool on Solar — Live Status</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="title-group">
+        <h1>Pool on Solar</h1>
+        <span id="overall-badge" class="pill off-pill">Loading</span>
+      </div>
+      <div class="meta">
+        <span id="freshness-label">Loading…</span>
+        <button id="refresh-btn" class="refresh-btn" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <section id="auth-gate" class="card hidden">
+      <div class="card-title">Access Restricted</div>
+      <p class="muted">Enter your dashboard access token to continue.</p>
+      <form id="auth-form">
+        <input id="auth-token-input" class="input" type="password" placeholder="Access token" required autocomplete="current-password">
+        <button class="btn" type="submit">Sign In</button>
+      </form>
+      <p id="auth-error" class="error-box hidden"></p>
+    </section>
+
+    <main id="dashboard-main">
+      <div id="tesla-error" class="card error-box hidden"></div>
+
+      <div id="energy-hero" class="energy-hero">
+        <svg class="energy-svg" viewBox="0 0 560 450" role="img" aria-label="Tesla Energy live power flow">
+          <defs>
+            <radialGradient id="sceneBg" cx="68%" cy="14%" r="85%">
+              <stop offset="0%" stop-color="#3a3d45" />
+              <stop offset="48%" stop-color="#1b1d22" />
+              <stop offset="100%" stop-color="#0c0d10" />
+            </radialGradient>
+            <linearGradient id="solarPanel" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#1a2232" />
+              <stop offset="100%" stop-color="#0f141e" />
+            </linearGradient>
+            <linearGradient id="roofEdge" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#2b2e35" />
+              <stop offset="100%" stop-color="#181a1f" />
+            </linearGradient>
+            <linearGradient id="wallFront" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#181a1f" />
+              <stop offset="100%" stop-color="#0c0d10" />
+            </linearGradient>
+            <linearGradient id="wallSide" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#101216" />
+              <stop offset="100%" stop-color="#1b1e24" />
+            </linearGradient>
+            <linearGradient id="pwBody" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#f3f4f6" />
+              <stop offset="100%" stop-color="#cbd5e1" />
+            </linearGradient>
+            <linearGradient id="winGlow" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#e5e7eb" />
+              <stop offset="100%" stop-color="#d4ccb8" />
+            </linearGradient>
+            <filter id="greenGlow" x="-50%" y="-20%" width="200%" height="140%">
+              <feGaussianBlur stdDeviation="2.5" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+
+          <rect width="560" height="450" fill="url(#sceneBg)" />
+          <ellipse cx="275" cy="348" rx="215" ry="34" fill="#050608" opacity="0.72" />
+
+          <polygon points="36,104 238,76 312,146 98,176" fill="url(#roofEdge)" stroke="#2e3139" stroke-width="1" />
+          <polygon points="48,110 232,84 294,142 104,168" fill="url(#solarPanel)" stroke="#283144" stroke-width="1" />
+          <g stroke="#283144" stroke-width="0.9" opacity="0.75">
+            <line x1="94" y1="103" x2="152" y2="161" />
+            <line x1="140" y1="97" x2="199" y2="155" />
+            <line x1="186" y1="90" x2="246" y2="148" />
+            <line x1="68" y1="129" x2="253" y2="103" />
+            <line x1="86" y1="149" x2="274" y2="122" />
+          </g>
+
+          <polygon points="36,192 98,154 176,236 176,342 36,288" fill="url(#wallSide)" stroke="#20232b" stroke-width="1" />
+          <polygon points="52,238 148,274 148,328 52,290" fill="#14161b" stroke="#252831" stroke-width="1" />
+          <g stroke="#20232b" stroke-width="1">
+            <line x1="52" y1="251" x2="148" y2="287" />
+            <line x1="52" y1="264" x2="148" y2="300" />
+            <line x1="52" y1="277" x2="148" y2="313" />
+          </g>
+
+          <polygon points="176,236 456,198 456,296 176,342" fill="url(#wallFront)" stroke="#22252d" stroke-width="1" />
+
+          <polygon points="94,154 366,118 468,198 176,238" fill="url(#roofEdge)" stroke="#323640" stroke-width="1" />
+          <polygon points="122,163 356,131 440,196 190,230" fill="url(#solarPanel)" stroke="#2a3447" stroke-width="1" />
+          <g stroke="#2b364a" stroke-width="1" opacity="0.85">
+            <line x1="168" y1="157" x2="238" y2="223" />
+            <line x1="215" y1="150" x2="288" y2="216" />
+            <line x1="262" y1="144" x2="338" y2="209" />
+            <line x1="309" y1="138" x2="389" y2="203" />
+            <line x1="145" y1="185" x2="384" y2="152" />
+            <line x1="167" y1="208" x2="412" y2="174" />
+          </g>
+
+          <polygon points="370,242 436,233 436,286 370,296" fill="#0b0c0f" stroke="#2d313a" stroke-width="1.5" />
+          <polygon points="374,246 401,242 401,266 374,270" fill="url(#winGlow)" />
+          <polygon points="405,241 432,237 432,261 405,265" fill="url(#winGlow)" />
+          <polygon points="374,274 401,270 401,291 374,295" fill="url(#winGlow)" opacity="0.92" />
+          <polygon points="405,269 432,265 432,286 405,290" fill="url(#winGlow)" opacity="0.92" />
+
+          <g fill="none" stroke="#2c303a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M 272 222 L 280 232 L 280 264" />
+            <path d="M 289 278 L 368 262" />
+            <path d="M 204 295 L 271 281" />
+            <path d="M 280 302 L 284 314 L 348 332 L 432 356" />
+          </g>
+
+          <path id="flow-solar" class="flow-line flow-solar hidden" d="M 272 222 L 280 232 L 280 264" />
+          <path id="flow-home" class="flow-line flow-home hidden" d="M 289 278 L 368 262" />
+          <path id="flow-batt" class="flow-line flow-batt hidden" d="M 271 281 L 204 295" />
+          <path id="flow-grid" class="flow-line flow-grid hidden" d="M 432 356 L 348 332 L 284 314 L 280 302" />
+
+          <rect x="272" y="264" width="16" height="38" rx="2.5" fill="#4b505c" stroke="#646a78" stroke-width="1" />
+          <circle cx="280" cy="292" r="2.6" fill="#cbd5e1" />
+
+          <polygon points="175,286 181,284 181,341 175,342" fill="#22c55e" filter="url(#greenGlow)" />
+          <polygon points="181,284 209,280 209,336 181,341" fill="url(#pwBody)" />
+          <polygon points="175,286 203,282 209,280 181,284" fill="#ffffff" />
+          <line x1="181" y1="297" x2="209" y2="293" stroke="#94a3b8" stroke-width="1" />
+          <text x="195" y="309" text-anchor="middle" fill="#64748b" font-size="4.6" font-weight="700" letter-spacing="1.2">TESLA</text>
+
+          <line x1="215" y1="68" x2="215" y2="184" stroke="#9ca3af" stroke-width="1" opacity="0.7" />
+          <text x="215" y="35" text-anchor="middle" class="svg-label">SOLAR</text>
+          <text id="solar-val" x="215" y="61" text-anchor="middle" class="svg-value">—</text>
+
+          <line x1="406" y1="126" x2="406" y2="254" stroke="#9ca3af" stroke-width="1" opacity="0.7" />
+          <text x="406" y="92" text-anchor="middle" class="svg-label">HOME</text>
+          <text id="home-val" x="406" y="118" text-anchor="middle" class="svg-value">—</text>
+
+          <line x1="194" y1="344" x2="194" y2="375" stroke="#9ca3af" stroke-width="1" opacity="0.7" />
+          <text id="powerwall-label" x="194" y="395" text-anchor="middle" class="svg-label">POWERWALL</text>
+          <text id="powerwall-val" x="194" y="423" text-anchor="middle" class="svg-value">—</text>
+
+          <line x1="418" y1="358" x2="418" y2="375" stroke="#9ca3af" stroke-width="1" opacity="0.7" />
+          <text x="418" y="395" text-anchor="middle" class="svg-label">GRID</text>
+          <text id="grid-val" x="418" y="423" text-anchor="middle" class="svg-value">—</text>
+        </svg>
+        <div class="hero-footer">
+          <span id="excess-badge" class="pill off-pill">Loading…</span>
+          <span id="hero-sub" class="hero-sub"></span>
+        </div>
+      </div>
+
+      <h2>Pool &amp; Lights</h2>
+      <div id="iaq-error" class="card error-box hidden"></div>
+      <div id="temp-chips" class="chips hidden"></div>
+      <div id="iaq-grid" class="grid-2">
+        <div class="card">
+          <div class="card-title">Pool System</div>
+          <div id="pool-devices"><p class="muted">Loading…</p></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Lights</div>
+          <div id="light-devices"><p class="muted">Loading…</p></div>
+        </div>
+      </div>
+
+      <h2>Automation Health</h2>
+      <div class="grid-3">
+        <div class="card">
+          <div class="health-top">
+            <span class="health-title">Automation Job</span>
+            <span id="job-badge" class="pill off-pill">Waiting</span>
+          </div>
+          <div id="job-detail" class="health-detail">—</div>
+          <div id="job-actions" class="health-detail hidden"></div>
+        </div>
+
+        <div class="card">
+          <div class="health-top">
+            <span class="health-title">Scheduler</span>
+            <span id="sched-badge" class="pill off-pill">Unknown</span>
+          </div>
+          <div id="sched-desc" class="health-detail">—</div>
+          <button id="sched-toggle-btn" class="toggle-btn hidden" type="button"></button>
+        </div>
+
+        <div class="card">
+          <div class="health-top">
+            <span class="health-title">Tesla OAuth</span>
+            <span id="tok-badge" class="pill off-pill">—</span>
+          </div>
+          <div id="tok-detail" class="health-detail">—</div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

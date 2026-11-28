@@ -6,9 +6,10 @@ Automate the activation / deactivation of a Jandy iAquaLink pool cleaning system
 
 | Path | Vercel Primitive | Purpose |
 | :--- | :--- | :--- |
-| [app.py](app.py) | FastAPI Function | Serves the live Tesla Energy & iAquaLink dashboard (`/`), `/api/status`, Pause/Start Schedule controls (`/scheduler/pause`, `/scheduler/resume`), `/.well-known/appspecific/com.tesla.3p.public-key.pem`, and optional `/oauth/*` setup routes. |
+| [public/](public/) | Static CDN Assets | Client-side Tesla Energy & iAquaLink dashboard (`/`) calling the FastAPI JSON endpoints. |
+| [app.py](app.py) | FastAPI Function | Pure JSON/PEM API: `/api/status`, `/api/scheduler/{pause,resume}`, `/api/auth`, `/api/oauth/{register,login,callback}`, `/api/healthz`, and `/.well-known/appspecific/com.tesla.3p.public-key.pem`. |
 | [jobs.py](jobs.py) | Vercel Schedules (`@schedule`) | Code-declared Python schedules registered via `vercel-schedules`: `pool-on-solar.automation` (every 15 min, `America/Los_Angeles`) controls iAquaLink pool pumps & lights, and `pool-on-solar.analysis` (daily at `04:00`, `America/Los_Angeles`) pushes yesterday's power & energy history to BigQuery. |
-| [pool_on_solar/](pool_on_solar/) | Shared Python package | Config ([config.json](config.json)), Private Vercel Blob token store (`vercel.blob` for rotating Tesla OAuth tokens), Vercel Runtime Cache wrapper (`vercel.cache.RuntimeCache` for dashboard snapshots, Tesla site ID, schedule idempotency, and last-run status), official `vercel.schedules.sync` adapter (for pause/resume & schedule status), Tesla Fleet API client, automation, BigQuery analysis, and dashboard renderer. |
+| [pool_on_solar/](pool_on_solar/) | Shared Python package | Config ([config.json](config.json)), Private Vercel Blob token store (`vercel.blob` for rotating Tesla OAuth tokens), Vercel Runtime Cache wrapper (`vercel.cache.RuntimeCache` for status snapshots, Tesla site ID, schedule idempotency, and last-run status), official `vercel.schedules.sync` adapter, Tesla Fleet API client, automation, BigQuery analysis, and status collector. |
 
 ## Requirements
 
@@ -48,7 +49,7 @@ vercel deploy --prod
 
 1. Create an app at [developer.tesla.com](https://developer.tesla.com):
    - **Allowed Origin:** `https://<your-domain>`
-   - **Allowed Redirect URI:** `https://<your-domain>/oauth/callback`
+   - **Allowed Redirect URI:** `https://<your-domain>/api/oauth/callback`
    - **Scope:** enable **Energy Product Information** (`energy_device_data`)
 2. Set the required Vercel environment variables (Production):
    - `TESLA_CLIENT_ID`
@@ -57,10 +58,12 @@ vercel deploy --prod
    - `IAQUALINK_PASSWORD`
    - `OAUTH_ENABLED=true` *(temporarily for initial login)*
    - *(Optional)* `ENERGY_SITE_ID` (saves one `/api/1/products` call per run)
-   - *(Optional)* `DASHBOARD_ACCESS_TOKEN` (protects `/`, `/api/status`, `/scheduler/*`, and `/oauth/*` with a cookie gate while leaving `/.well-known/appspecific/com.tesla.3p.public-key.pem` public for Tesla)
-3. Redeploy (`vercel deploy --prod`), then open `https://<your-domain>/oauth` in your browser:
-   - Click **1. Register Partner Domain**, then **2. Login with Tesla**.
-   - On callback, the rotating OAuth tokens are saved to Private Vercel Blob and your `ENERGY_SITE_ID` is displayed.
+   - *(Optional)* `DASHBOARD_ACCESS_TOKEN` (protects `/api/status`, `/api/scheduler/*`, and `/api/oauth/*` with a cookie gate while leaving `/.well-known/appspecific/com.tesla.3p.public-key.pem` public for Tesla)
+3. Redeploy (`vercel deploy --prod`), register your partner domain, and complete Tesla login:
+   ```bash
+   curl -X POST https://<your-domain>/api/oauth/register
+   ```
+   Then open `https://<your-domain>/api/oauth/login` in your browser. On callback, the rotating OAuth tokens are saved to Private Vercel Blob and your `energy_site_id` is returned in JSON.
 4. Disable the interactive OAuth routes and redeploy:
    ```bash
    vercel env rm OAUTH_ENABLED production
@@ -118,8 +121,8 @@ Edit [config.json](config.json) (or pass a JSON string in `POOL_CONFIG_JSON`) to
 | `POWER_TABLE_ID` / `ENERGY_TABLE_ID` | Yes (analysis) | BigQuery target tables (`<project>.<dataset>.<table>`) |
 | `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER`, `GCP_WORKLOAD_IDENTITY_POOL_ID`, `GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID`, `GCP_SERVICE_ACCOUNT_EMAIL` | For OIDC WIF | Keyless Vercel OIDC authentication to BigQuery |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Alternative to WIF | GCP service account JSON key for BigQuery |
-| `OAUTH_ENABLED` | No | Set `true` temporarily to enable `/oauth/*` setup routes |
-| `DASHBOARD_ACCESS_TOKEN` | No | Optional shared token cookie gate for `/`, `/api/status`, `/scheduler/*`, `/oauth/*` |
+| `OAUTH_ENABLED` | No | Set `true` temporarily to enable `/api/oauth/*` setup routes |
+| `DASHBOARD_ACCESS_TOKEN` | No | Optional shared token cookie gate for `/api/status`, `/api/scheduler/*`, `/api/oauth/*` |
 | `DRY_RUN` | No | Set `true` to log pool/light actions without switching devices |
 | `STATUS_CACHE_TTL_SECONDS` | No | Dashboard Vercel Runtime Cache TTL in seconds (default `60`) |
 | `POOL_CONFIG_JSON` | No | Optional JSON override for [config.json](config.json) |

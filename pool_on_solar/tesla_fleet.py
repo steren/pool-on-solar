@@ -142,7 +142,7 @@ class TeslaFleetClient:
         raw = self._state_store.get_json(self._token_key)
         if not raw:
             raise TeslaFleetError(
-                'Tesla OAuth tokens not found in storage. Visit /oauth to authorize.'
+                'Tesla OAuth tokens not found in storage. Visit /api/oauth/login to authorize.'
             )
         return TokenData.from_dict(raw)
 

@@ -1,0 +1,406 @@
+:root {
+  --bg: #0c0d10;
+  --card: #15171d;
+  --border: #252832;
+  --text: #f3f4f6;
+  --muted: #9ca3af;
+  --green: #4ade80;
+  --green-bg: #052e16;
+  --amber: #fbbf24;
+  --amber-bg: #451a03;
+  --red: #f87171;
+  --red-bg: #450a0a;
+  --off-bg: #1e222b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 1.5rem 1rem 3rem;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.container {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.container.narrow {
+  max-width: 680px;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
+.title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin: 1.5rem 0 0.7rem;
+  font-weight: 600;
+}
+
+a {
+  color: #60a5fa;
+}
+
+code,
+pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+}
+
+pre {
+  background: #0c0d10;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem;
+  overflow-x: auto;
+  margin: 0.75rem 0 0;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.refresh-btn {
+  display: inline-block;
+  padding: 0.35rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.refresh-btn:hover {
+  background: #1e212a;
+}
+
+.refresh-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.energy-hero {
+  background: #0c0d10;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  overflow: hidden;
+}
+
+.energy-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.svg-label {
+  fill: #9ca3af;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+}
+
+.svg-value {
+  fill: #f8fafc;
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.flow-line {
+  fill: none;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 18 26;
+  animation: energyFlow 1.6s linear infinite;
+}
+
+.flow-solar {
+  stroke: #eab308;
+}
+
+.flow-home {
+  stroke: #facc15;
+}
+
+.flow-batt {
+  stroke: #22c55e;
+}
+
+.flow-grid {
+  stroke: #94a3b8;
+}
+
+@keyframes energyFlow {
+  from {
+    stroke-dashoffset: 44;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.hero-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.75rem 1.1rem;
+  background: var(--card);
+  border-top: 1px solid var(--border);
+}
+
+.hero-sub {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.85rem;
+}
+
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.85rem;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 1rem 1.1rem;
+}
+
+.card + .card {
+  margin-top: 0.85rem;
+}
+
+.grid-2 .card + .card,
+.grid-3 .card + .card {
+  margin-top: 0;
+}
+
+.card-title {
+  font-size: 0.88rem;
+  font-weight: 600;
+  margin-bottom: 0.65rem;
+}
+
+.device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.45rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.device-row:first-of-type {
+  border-top: 0;
+  padding-top: 0.1rem;
+}
+
+.device-name {
+  font-size: 0.92rem;
+}
+
+.pill {
+  display: inline-block;
+  padding: 0.16rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.on-pill {
+  background: var(--green-bg);
+  color: var(--green);
+}
+
+.off-pill {
+  background: var(--off-bg);
+  color: var(--muted);
+}
+
+.warn-pill {
+  background: var(--amber-bg);
+  color: var(--amber);
+}
+
+.err-pill {
+  background: var(--red-bg);
+  color: var(--red);
+}
+
+.muted-pill {
+  background: var(--off-bg);
+  color: var(--muted);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.chip {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.25rem 0.7rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.health-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.35rem;
+}
+
+.health-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.health-detail {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.health-detail + .health-detail {
+  margin-top: 0.35rem;
+}
+
+.error-box {
+  color: var(--red);
+  font-size: 0.9rem;
+}
+
+.toggle-btn {
+  width: 100%;
+  margin-top: 0.65rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pause-btn {
+  background: var(--amber-bg);
+  color: var(--amber);
+}
+
+.resume-btn {
+  background: var(--green-bg);
+  color: var(--green);
+}
+
+.toggle-btn:hover {
+  opacity: 0.88;
+}
+
+.toggle-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.btn {
+  display: inline-block;
+  padding: 0.55rem 1rem;
+  background: #f3f4f6;
+  color: #0c0d10;
+  text-decoration: none;
+  border-radius: 8px;
+  border: 0;
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin-right: 0.5rem;
+}
+
+.btn.secondary {
+  background: var(--border);
+  color: var(--text);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.input {
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.9rem;
+  margin-bottom: 0.75rem;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.ok-text {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.warn-text {
+  color: var(--amber);
+  font-weight: 600;
+}
