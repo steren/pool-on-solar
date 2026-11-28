@@ -284,45 +284,16 @@ function renderSnapshot(snapshot) {
   }
 }
 
-function showAuthGate(message = '') {
-  $('dashboard-main').classList.add('hidden');
-  $('auth-gate').classList.remove('hidden');
-  setPill($('overall-badge'), 'off-pill', 'Locked');
-  $('freshness-label').textContent = 'Sign in required';
-  const errEl = $('auth-error');
-  if (message) {
-    errEl.textContent = message;
-    errEl.classList.remove('hidden');
-  } else {
-    errEl.classList.add('hidden');
-  }
-}
-
-async function authenticate(token) {
-  const resp = await fetch('/api/auth', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token }),
-  });
-  return resp.ok;
-}
-
 async function loadStatus(forceRefresh = false) {
   const btn = $('refresh-btn');
   btn.disabled = true;
   try {
     const url = forceRefresh ? '/api/status?refresh=1' : '/api/status';
     const resp = await fetch(url, { headers: { Accept: 'application/json' } });
-    if (resp.status === 401) {
-      showAuthGate();
-      return;
-    }
     if (!resp.ok) {
       throw new Error(`API returned ${resp.status}`);
     }
     const snapshot = await resp.json();
-    $('auth-gate').classList.add('hidden');
-    $('dashboard-main').classList.remove('hidden');
     renderSnapshot(snapshot);
   } catch (err) {
     $('tesla-error').classList.remove('hidden');
@@ -343,10 +314,6 @@ $('sched-toggle-btn').addEventListener('click', async () => {
       method: 'POST',
       headers: { Accept: 'application/json' },
     });
-    if (resp.status === 401) {
-      showAuthGate();
-      return;
-    }
     if (!resp.ok) {
       const payload = await resp.json().catch(() => ({}));
       throw new Error(payload.error || `Request failed (${resp.status})`);
@@ -359,30 +326,4 @@ $('sched-toggle-btn').addEventListener('click', async () => {
   }
 });
 
-$('auth-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const token = $('auth-token-input').value.trim();
-  if (!token) return;
-  const ok = await authenticate(token);
-  if (ok) {
-    $('auth-token-input').value = '';
-    await loadStatus(false);
-  } else {
-    showAuthGate('Invalid access token.');
-  }
-});
-
-async function init() {
-  const params = new URLSearchParams(window.location.search);
-  const queryToken = params.get('token');
-  if (queryToken) {
-    await authenticate(queryToken);
-    params.delete('token');
-    const clean = params.toString();
-    const target = window.location.pathname + (clean ? `?${clean}` : '');
-    window.history.replaceState({}, '', target);
-  }
-  await loadStatus(false);
-}
-
-init();
+loadStatus(false);

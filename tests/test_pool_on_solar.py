@@ -761,7 +761,6 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
             self.assertIn(label, index_html)
         self.assertIn('/api/status', app_js)
         self.assertIn('/api/scheduler/', app_js)
-        self.assertIn('/api/auth', app_js)
 
     def test_web_function_dashboard_schedule_toggle_public_key_and_oauth(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -842,27 +841,14 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
                 public_key_loader=lambda: pem,
             )
 
-            with patch.dict(os.environ, {'DASHBOARD_ACCESS_TOKEN': 'my-gate', 'OAUTH_ENABLED': 'true'}):
-                # Public key stays accessible even with DASHBOARD_ACCESS_TOKEN set
+            with patch.dict(os.environ, {'OAUTH_ENABLED': 'true'}):
+                # Public key endpoint serves Tesla EC public key PEM
                 resp = self._call_app(app_obj, 'GET', '/.well-known/appspecific/com.tesla.3p.public-key.pem')
                 self.assertEqual(resp.status_code, 200)
                 self.assertEqual(resp.text, pem)
 
-                # Unauthenticated /api/status returns 401 JSON
-                resp = self._call_app(app_obj, 'GET', '/api/status')
-                self.assertEqual(resp.status_code, 401)
-                self.assertIn('error', resp.json())
-
-                # POST /api/auth sets session cookie
-                resp = self._call_app(app_obj, 'POST', '/api/auth', json_body={'token': 'my-gate'})
-                self.assertEqual(resp.status_code, 200)
-                self.assertTrue(resp.json()['authenticated'])
-                self.assertIn('pool_dashboard_session=my-gate', resp.headers.get('set-cookie', ''))
-
-                cookie_hdr = {'Cookie': 'pool_dashboard_session=my-gate'}
-
                 # /api/status returns JSON snapshot
-                resp = self._call_app(app_obj, 'GET', '/api/status', headers=cookie_hdr)
+                resp = self._call_app(app_obj, 'GET', '/api/status')
                 self.assertEqual(resp.status_code, 200)
                 payload = resp.json()
                 self.assertEqual(payload['tesla']['solar_power'], 300)
@@ -875,7 +861,6 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
                     'POST',
                     '/api/scheduler/pause',
                     headers={
-                        **cookie_hdr,
                         'Host': 'hilo.steren.fr',
                         'Origin': 'https://hilo.steren.fr',
                         'x-vercel-oidc-token': 'req-oidc-tok',
@@ -891,7 +876,6 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
                     'POST',
                     '/api/oauth/register',
                     headers={
-                        **cookie_hdr,
                         'X-Forwarded-Host': 'hilo.steren.fr',
                         'X-Forwarded-Proto': 'https',
                         'Origin': 'https://hilo.steren.fr',
@@ -905,7 +889,6 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
                     'GET',
                     '/api/oauth/login',
                     headers={
-                        **cookie_hdr,
                         'X-Forwarded-Host': 'hilo.steren.fr',
                         'X-Forwarded-Proto': 'https',
                     },
@@ -918,7 +901,7 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
                     'GET',
                     f'/api/oauth/callback?code=NA_ok&state={state}',
                     headers={
-                        'Cookie': f'pool_dashboard_session=my-gate; tesla_oauth_state={state}',
+                        'Cookie': f'tesla_oauth_state={state}',
                         'X-Forwarded-Host': 'hilo.steren.fr',
                         'X-Forwarded-Proto': 'https',
                     },

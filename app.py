@@ -34,7 +34,6 @@ from pool_on_solar.tesla_fleet import (
 )
 
 STATE_COOKIE_NAME = 'tesla_oauth_state'
-SESSION_COOKIE_NAME = 'pool_dashboard_session'
 WELL_KNOWN_KEY_PATH = '/.well-known/appspecific/com.tesla.3p.public-key.pem'
 NO_STORE_HEADERS = {'Cache-Control': 'no-store'}
 
@@ -110,17 +109,6 @@ def _effective_partner_domain(request: Request) -> str:
     return (urlparse(_effective_redirect_uri(request)).hostname or '').lower()
 
 
-def _check_access_gate(request: Request) -> Optional[JSONResponse]:
-    """Optional token gate (DASHBOARD_ACCESS_TOKEN) when not using Deployment Protection."""
-    expected = os.getenv('DASHBOARD_ACCESS_TOKEN', '')
-    if not expected:
-        return None
-    cookie_val = request.cookies.get(SESSION_COOKIE_NAME) or ''
-    if cookie_val and secrets.compare_digest(cookie_val, expected):
-        return None
-    return _json_error(401, 'Authentication required.')
-
-
 def create_app(
     config: Optional[AppConfig] = None,
     state_store: Optional[StateStore] = None,
@@ -161,36 +149,8 @@ def create_app(
     def healthz() -> JSONResponse:
         return JSONResponse(content={'status': 'ok'}, headers=NO_STORE_HEADERS)
 
-    @app.post('/api/auth')
-    async def authenticate(request: Request) -> JSONResponse:
-        expected = os.getenv('DASHBOARD_ACCESS_TOKEN', '')
-        if not expected:
-            return JSONResponse(content={'authenticated': True}, headers=NO_STORE_HEADERS)
-
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
-        provided = str(body.get('token') or '') if isinstance(body, dict) else ''
-        if not provided or not secrets.compare_digest(provided, expected):
-            return _json_error(401, 'Invalid access token.')
-
-        resp = JSONResponse(content={'authenticated': True}, headers=NO_STORE_HEADERS)
-        resp.set_cookie(
-            key=SESSION_COOKIE_NAME,
-            value=expected,
-            max_age=2592000,
-            path='/',
-            httponly=True,
-            samesite='lax',
-            secure=_request_scheme(request) == 'https',
-        )
-        return resp
-
     @app.get('/api/status')
     def api_status(request: Request) -> JSONResponse:
-        if gate := _check_access_gate(request):
-            return gate
         rt = _runtime()
         force = (request.query_params.get('refresh') or '').lower() in {'1', 'true', 'yes'}
         snapshot = rt.collector.get_snapshot(
@@ -203,8 +163,6 @@ def create_app(
     def toggle_scheduler(action: str, request: Request) -> JSONResponse:
         if action not in {'pause', 'resume'}:
             return _json_error(404, 'Not found.')
-        if gate := _check_access_gate(request):
-            return gate
         if not _is_same_origin(request):
             return _json_error(403, 'Cross-origin POST rejected.')
 
@@ -222,8 +180,6 @@ def create_app(
 
     @app.post('/api/oauth/register')
     def oauth_register(request: Request) -> JSONResponse:
-        if gate := _check_access_gate(request):
-            return gate
         if not _is_same_origin(request):
             return _json_error(403, 'Cross-origin POST rejected.')
         if not parse_bool_env('OAUTH_ENABLED', default=False):
@@ -250,8 +206,6 @@ def create_app(
 
     @app.get('/api/oauth/login')
     def oauth_login(request: Request) -> Response:
-        if gate := _check_access_gate(request):
-            return gate
         if not parse_bool_env('OAUTH_ENABLED', default=False):
             return _json_error(403, 'OAuth flow disabled. Set OAUTH_ENABLED=true first.')
 
@@ -280,8 +234,6 @@ def create_app(
 
     @app.get('/api/oauth/callback')
     def oauth_callback(request: Request) -> JSONResponse:
-        if gate := _check_access_gate(request):
-            return gate
         if not parse_bool_env('OAUTH_ENABLED', default=False):
             return _json_error(403, 'OAuth flow disabled. Set OAUTH_ENABLED=true first.')
 
