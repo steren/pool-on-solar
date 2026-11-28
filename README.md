@@ -116,6 +116,8 @@ Edit [config.json](config.json) (or pass a JSON string in `POOL_CONFIG_JSON`) to
 ## Local Development & Tests
 
 ```bash
-python3 -m unittest discover -s tests -v
+python3 -m venv .venv
+.venv/bin/pip install .
+.venv/bin/python -m unittest discover -s tests -v
 vercel dev
 ```

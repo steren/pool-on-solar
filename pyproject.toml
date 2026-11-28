@@ -12,3 +12,6 @@ dependencies = [
     "vercel>=0.13.3",
     "vercel-schedules>=0.1.1",
 ]
+
+[tool.setuptools]
+packages = ["pool_on_solar"]

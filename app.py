@@ -19,23 +19,20 @@ from pool_on_solar.cache import (
     create_app_cache,
 )
 from pool_on_solar.config import AppConfig, load_config, parse_bool_env
-from pool_on_solar.oauth import (
-    build_authorization_url,
-    discover_energy_site_id,
-    exchange_code_for_tokens,
-    register_partner_domain,
-)
 from pool_on_solar.status import StatusCollector
 from pool_on_solar.storage import StateStore, create_state_store
 from pool_on_solar.tesla_fleet import (
     DEFAULT_SCOPES,
     TOKEN_STATE_KEY,
+    build_authorization_url,
     build_httpx_client,
+    discover_energy_site_id,
+    exchange_code_for_tokens,
+    register_partner_domain,
 )
 
 STATE_COOKIE_NAME = 'tesla_oauth_state'
 WELL_KNOWN_KEY_PATH = '/.well-known/appspecific/com.tesla.3p.public-key.pem'
-NO_STORE_HEADERS = {'Cache-Control': 'no-store'}
 
 
 @dataclass(frozen=True)
@@ -65,11 +62,7 @@ def load_public_key_pem() -> Optional[str]:
 
 
 def _json_error(status_code: int, message: str) -> JSONResponse:
-    return JSONResponse(
-        content={'error': message},
-        status_code=status_code,
-        headers=NO_STORE_HEADERS,
-    )
+    return JSONResponse(content={'error': message}, status_code=status_code)
 
 
 def _request_host(request: Request) -> str:
@@ -83,15 +76,13 @@ def _request_scheme(request: Request) -> str:
     forwarded = request.headers.get('x-forwarded-proto')
     if forwarded:
         return forwarded.split(',')[0].strip()
-    host = _request_host(request)
-    return 'http' if host.startswith(('localhost', '127.0.0.1')) else 'https'
+    return 'http' if _request_host(request).startswith(('localhost', '127.0.0.1')) else 'https'
 
 
 def _is_same_origin(request: Request) -> bool:
     host = _request_host(request).lower()
     for header in ('origin', 'referer'):
-        value = request.headers.get(header)
-        if value:
+        if value := request.headers.get(header):
             return (urlparse(value).netloc or '').lower() == host
     return True
 
@@ -104,9 +95,7 @@ def _effective_redirect_uri(request: Request) -> str:
 
 def _effective_partner_domain(request: Request) -> str:
     override = os.getenv('TESLA_PARTNER_DOMAIN')
-    if override:
-        return override.strip().lower()
-    return (urlparse(_effective_redirect_uri(request)).hostname or '').lower()
+    return override.strip().lower() if override else (urlparse(_effective_redirect_uri(request)).hostname or '').lower()
 
 
 def create_app(
@@ -119,6 +108,12 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI(title='Pool on Solar API', docs_url=None, redoc_url=None, openapi_url=None)
 
+    @app.middleware('http')
+    async def add_no_store_header(request: Request, call_next: Callable[..., Any]) -> Response:
+        response = await call_next(request)
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+
     def _runtime() -> _Runtime:
         if config and state_store and collector and cache:
             return _Runtime(config=config, store=state_store, cache=cache, collector=collector)
@@ -130,6 +125,21 @@ def create_app(
             collector=collector or default.collector,
         )
 
+    def _oauth_guard(
+        request: Request,
+        *,
+        require_creds: bool = True,
+        check_origin: bool = False,
+    ) -> Optional[JSONResponse]:
+        if check_origin and not _is_same_origin(request):
+            return _json_error(403, 'Cross-origin POST rejected.')
+        if not parse_bool_env('OAUTH_ENABLED', default=False):
+            return _json_error(403, 'OAuth flow disabled. Set OAUTH_ENABLED=true first.')
+        cfg = _runtime().config
+        if require_creds and not (cfg.tesla.client_id and cfg.tesla.client_secret):
+            return _json_error(500, 'TESLA_CLIENT_ID and TESLA_CLIENT_SECRET must be set.')
+        return None
+
     @app.get(WELL_KNOWN_KEY_PATH)
     def tesla_public_key() -> Response:
         pem = public_key_loader()
@@ -137,27 +147,21 @@ def create_app(
             return PlainTextResponse(
                 'Public key not configured (set TESLA_PUBLIC_KEY_PEM).\n',
                 status_code=404,
-                headers=NO_STORE_HEADERS,
             )
-        return Response(
-            content=pem.encode('utf-8'),
-            media_type='application/x-pem-file',
-            headers=NO_STORE_HEADERS,
-        )
+        return Response(content=pem.encode('utf-8'), media_type='application/x-pem-file')
 
     @app.get('/api/healthz')
     def healthz() -> JSONResponse:
-        return JSONResponse(content={'status': 'ok'}, headers=NO_STORE_HEADERS)
+        return JSONResponse(content={'status': 'ok'})
 
     @app.get('/api/status')
     def api_status(request: Request) -> JSONResponse:
-        rt = _runtime()
         force = (request.query_params.get('refresh') or '').lower() in {'1', 'true', 'yes'}
-        snapshot = rt.collector.get_snapshot(
+        snapshot = _runtime().collector.get_snapshot(
             force_refresh=force,
             oidc_token=request.headers.get('x-vercel-oidc-token'),
         )
-        return JSONResponse(content=snapshot, headers=NO_STORE_HEADERS)
+        return JSONResponse(content=snapshot)
 
     @app.post('/api/scheduler/{action}')
     def toggle_scheduler(action: str, request: Request) -> JSONResponse:
@@ -165,30 +169,19 @@ def create_app(
             return _json_error(404, 'Not found.')
         if not _is_same_origin(request):
             return _json_error(403, 'Cross-origin POST rejected.')
-
-        rt = _runtime()
         try:
-            scheduler = rt.collector.toggle_scheduler(
+            scheduler = _runtime().collector.toggle_scheduler(
                 action, oidc_token=request.headers.get('x-vercel-oidc-token')
             )
         except Exception as err:
             return _json_error(502, f'Failed to {action} schedule: {err}')
-        return JSONResponse(
-            content={'status': 'ok', 'scheduler': scheduler},
-            headers=NO_STORE_HEADERS,
-        )
+        return JSONResponse(content={'status': 'ok', 'scheduler': scheduler})
 
     @app.post('/api/oauth/register')
     def oauth_register(request: Request) -> JSONResponse:
-        if not _is_same_origin(request):
-            return _json_error(403, 'Cross-origin POST rejected.')
-        if not parse_bool_env('OAUTH_ENABLED', default=False):
-            return _json_error(403, 'OAuth flow disabled. Set OAUTH_ENABLED=true first.')
-
+        if err_resp := _oauth_guard(request, check_origin=True):
+            return err_resp
         cfg = _runtime().config
-        if not (cfg.tesla.client_id and cfg.tesla.client_secret):
-            return _json_error(500, 'TESLA_CLIENT_ID and TESLA_CLIENT_SECRET must be set.')
-
         domain = _effective_partner_domain(request)
         try:
             with http_client_factory() as http:
@@ -202,17 +195,13 @@ def create_app(
                 )
         except Exception as err:
             return _json_error(502, f'Failed to register {domain}: {err}')
-        return JSONResponse(content=result, headers=NO_STORE_HEADERS)
+        return JSONResponse(content=result)
 
     @app.get('/api/oauth/login')
     def oauth_login(request: Request) -> Response:
-        if not parse_bool_env('OAUTH_ENABLED', default=False):
-            return _json_error(403, 'OAuth flow disabled. Set OAUTH_ENABLED=true first.')
-
+        if err_resp := _oauth_guard(request):
+            return err_resp
         cfg = _runtime().config
-        if not (cfg.tesla.client_id and cfg.tesla.client_secret):
-            return _json_error(500, 'TESLA_CLIENT_ID and TESLA_CLIENT_SECRET must be set.')
-
         state = secrets.token_urlsafe(24)
         auth_url = build_authorization_url(
             client_id=cfg.tesla.client_id,
@@ -220,7 +209,7 @@ def create_app(
             state=state,
             scopes=os.getenv('TESLA_SCOPES', DEFAULT_SCOPES),
         )
-        resp = RedirectResponse(url=auth_url, status_code=302, headers=NO_STORE_HEADERS)
+        resp = RedirectResponse(url=auth_url, status_code=302)
         resp.set_cookie(
             key=STATE_COOKIE_NAME,
             value=state,
@@ -234,8 +223,8 @@ def create_app(
 
     @app.get('/api/oauth/callback')
     def oauth_callback(request: Request) -> JSONResponse:
-        if not parse_bool_env('OAUTH_ENABLED', default=False):
-            return _json_error(403, 'OAuth flow disabled. Set OAUTH_ENABLED=true first.')
+        if err_resp := _oauth_guard(request):
+            return err_resp
 
         query = request.query_params
         if 'error' in query:
@@ -246,7 +235,6 @@ def create_app(
         code = query.get('code') or ''
         returned_state = query.get('state') or ''
         expected_state = request.cookies.get(STATE_COOKIE_NAME)
-
         if not code:
             return _json_error(400, 'Missing authorization code.')
         if not expected_state or not secrets.compare_digest(returned_state, expected_state):
@@ -280,8 +268,7 @@ def create_app(
                 'status': 'connected',
                 'storage': rt.store.backend_name,
                 'energy_site_id': energy_site_id,
-            },
-            headers=NO_STORE_HEADERS,
+            }
         )
         resp.delete_cookie(key=STATE_COOKIE_NAME, path='/')
         return resp

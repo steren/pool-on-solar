@@ -31,10 +31,6 @@ body {
   margin: 0 auto;
 }
 
-.container.narrow {
-  max-width: 680px;
-}
-
 header {
   display: flex;
   flex-wrap: wrap;
@@ -66,25 +62,6 @@ h2 {
   font-weight: 600;
 }
 
-a {
-  color: #60a5fa;
-}
-
-code,
-pre {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.85em;
-}
-
-pre {
-  background: #0c0d10;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 0.75rem;
-  overflow-x: auto;
-  margin: 0.75rem 0 0;
-}
-
 .hidden {
   display: none !important;
 }
@@ -104,7 +81,6 @@ pre {
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--text);
-  text-decoration: none;
   font-size: 0.8rem;
   font-weight: 500;
   cursor: pointer;
@@ -215,15 +191,6 @@ pre {
   padding: 1rem 1.1rem;
 }
 
-.card + .card {
-  margin-top: 0.85rem;
-}
-
-.grid-2 .card + .card,
-.grid-3 .card + .card {
-  margin-top: 0;
-}
-
 .card-title {
   font-size: 0.88rem;
   font-weight: 600;
@@ -261,7 +228,8 @@ pre {
   color: var(--green);
 }
 
-.off-pill {
+.off-pill,
+.muted-pill {
   background: var(--off-bg);
   color: var(--muted);
 }
@@ -274,11 +242,6 @@ pre {
 .err-pill {
   background: var(--red-bg);
   color: var(--red);
-}
-
-.muted-pill {
-  background: var(--off-bg);
-  color: var(--muted);
 }
 
 .chips {
@@ -355,52 +318,7 @@ pre {
   cursor: wait;
 }
 
-.btn {
-  display: inline-block;
-  padding: 0.55rem 1rem;
-  background: #f3f4f6;
-  color: #0c0d10;
-  text-decoration: none;
-  border-radius: 8px;
-  border: 0;
-  cursor: pointer;
-  font-size: 0.9rem;
-  font-weight: 600;
-  margin-right: 0.5rem;
-}
-
-.btn.secondary {
-  background: var(--border);
-  color: var(--text);
-}
-
-.btn:disabled {
-  opacity: 0.55;
-  cursor: wait;
-}
-
-.input {
-  width: 100%;
-  padding: 0.55rem 0.75rem;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 0.9rem;
-  margin-bottom: 0.75rem;
-}
-
 .muted {
   color: var(--muted);
   font-size: 0.85rem;
-}
-
-.ok-text {
-  color: var(--green);
-  font-weight: 600;
-}
-
-.warn-text {
-  color: var(--amber);
-  font-weight: 600;
 }

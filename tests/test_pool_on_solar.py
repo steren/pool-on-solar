@@ -1,16 +1,12 @@
-"""Unit and HTTP integration tests for the Vercel deployment of Pool on Solar."""
+"""Offline unit and FastAPI integration tests for Pool on Solar on Vercel."""
 
 from __future__ import annotations
 
 import asyncio
 import datetime
-from http import cookies as http_cookies
-import importlib.util
-import inspect
 import json
 import os
 from pathlib import Path
-import re
 import sys
 import tempfile
 import time
@@ -19,227 +15,15 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
+from fastapi.testclient import TestClient
+from vercel.schedules import ScheduleMetadata, get_registered_schedules
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-
-def _install_optional_stubs() -> None:
-    """Provides lightweight stubs when third-party deps aren't installed locally."""
-    if 'httpx' not in sys.modules:
-        try:
-            import httpx  # noqa: F401
-        except ImportError:
-            stub = types.ModuleType('httpx')
-
-            class _DummyClient:
-                def __init__(self, *args, **kwargs):
-                    pass
-
-                def close(self):
-                    pass
-
-                def __enter__(self):
-                    return self
-
-                def __exit__(self, *args):
-                    self.close()
-
-            stub.Client = _DummyClient
-            sys.modules['httpx'] = stub
-
-    if 'iaqualink' not in sys.modules:
-        try:
-            import iaqualink  # noqa: F401
-        except ImportError:
-            iaq_mod = types.ModuleType('iaqualink')
-            iaq_client_mod = types.ModuleType('iaqualink.client')
-            iaq_client_mod.AqualinkClient = MagicMock()
-            iaq_dev_mod = types.ModuleType('iaqualink.device')
-            iaq_dev_mod.AqualinkDevice = object
-            sys.modules['iaqualink'] = iaq_mod
-            sys.modules['iaqualink.client'] = iaq_client_mod
-            sys.modules['iaqualink.device'] = iaq_dev_mod
-
-    if 'suntime' not in sys.modules:
-        try:
-            import suntime  # noqa: F401
-        except ImportError:
-            suntime_mod = types.ModuleType('suntime')
-            suntime_mod.Sun = MagicMock()
-            sys.modules['suntime'] = suntime_mod
-
-    if 'vercel.schedules' not in sys.modules:
-        try:
-            import vercel.schedules  # noqa: F401
-        except ImportError:
-            vercel_pkg = sys.modules.get('vercel') or types.ModuleType('vercel')
-            vercel_pkg.__path__ = getattr(vercel_pkg, '__path__', [])
-            sys.modules['vercel'] = vercel_pkg
-
-            sched_mod = types.ModuleType('vercel.schedules')
-            registered: list = []
-
-            class _ScheduleMetadata:
-                def __init__(
-                    self,
-                    schedule_id: str,
-                    execution_id: str,
-                    name: str,
-                    namespace: str,
-                    scheduled_at: datetime.datetime,
-                    source: str = 'static',
-                    expression: str = '*/15 * * * *',
-                ) -> None:
-                    self.schedule_id = schedule_id
-                    self.execution_id = execution_id
-                    self.name = name
-                    self.namespace = namespace
-                    self.scheduled_at = scheduled_at
-                    self.source = source
-                    self.expression = expression
-
-            def _schedule_decorator(**kwargs):
-                def _wrap(fn):
-                    registered.append((kwargs, fn))
-                    return fn
-                return _wrap
-
-            sched_mod.ScheduleMetadata = _ScheduleMetadata
-            sched_mod.schedule = _schedule_decorator
-            sched_mod._registered = registered
-            sys.modules['vercel.schedules'] = sched_mod
-
-    if 'fastapi' not in sys.modules:
-        try:
-            import fastapi  # noqa: F401
-        except ImportError:
-            fastapi_mod = types.ModuleType('fastapi')
-            responses_mod = types.ModuleType('fastapi.responses')
-
-            class _Response:
-                def __init__(self, content=b'', status_code=200, headers=None, media_type=None):
-                    if isinstance(content, str):
-                        self.body = content.encode('utf-8')
-                    elif isinstance(content, bytes):
-                        self.body = content
-                    else:
-                        self.body = b''
-                    self.status_code = status_code
-                    self.headers = {k.lower(): v for k, v in (headers or {}).items()}
-                    if media_type:
-                        self.headers['content-type'] = media_type
-                    self._set_cookies: list[str] = []
-
-                @property
-                def text(self) -> str:
-                    return self.body.decode('utf-8')
-
-                def json(self):
-                    return json.loads(self.text)
-
-                def set_cookie(self, key, value='', max_age=None, path='/', httponly=False, samesite='lax', secure=False):
-                    parts = [f'{key}={value}', f'Path={path}']
-                    if max_age is not None:
-                        parts.append(f'Max-Age={max_age}')
-                    if httponly:
-                        parts.append('HttpOnly')
-                    if samesite:
-                        parts.append(f'SameSite={samesite}')
-                    if secure:
-                        parts.append('Secure')
-                    self._set_cookies.append('; '.join(parts))
-                    self.headers['set-cookie'] = '; '.join(parts)
-
-                def delete_cookie(self, key, path='/'):
-                    self.set_cookie(key, '', max_age=0, path=path)
-
-            class _HTMLResponse(_Response):
-                def __init__(self, content='', status_code=200, headers=None):
-                    super().__init__(content=content, status_code=status_code, headers=headers, media_type='text/html; charset=utf-8')
-
-            class _PlainTextResponse(_Response):
-                def __init__(self, content='', status_code=200, headers=None):
-                    super().__init__(content=content, status_code=status_code, headers=headers, media_type='text/plain; charset=utf-8')
-
-            class _JSONResponse(_Response):
-                def __init__(self, content=None, status_code=200, headers=None):
-                    super().__init__(
-                        content=json.dumps(content),
-                        status_code=status_code,
-                        headers=headers,
-                        media_type='application/json',
-                    )
-
-            class _RedirectResponse(_Response):
-                def __init__(self, url, status_code=307, headers=None):
-                    merged = {'location': url, **(headers or {})}
-                    super().__init__(content=b'', status_code=status_code, headers=merged)
-
-            class _Request:
-                def __init__(self, method: str, target: str, headers=None, json_body=None):
-                    parsed = urlparse(target)
-                    self.method = method.upper()
-                    self.url = types.SimpleNamespace(path=parsed.path)
-                    self.headers = {k.lower(): v for k, v in (headers or {}).items()}
-                    self.query_params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
-                    self._json_body = json_body
-                    jar = http_cookies.SimpleCookie()
-                    if self.headers.get('cookie'):
-                        jar.load(self.headers['cookie'])
-                    self.cookies = {k: m.value for k, m in jar.items()}
-
-                async def json(self):
-                    return self._json_body
-
-            class _FastAPI:
-                def __init__(self, **kwargs):
-                    self._routes: list[tuple[str, str, object]] = []
-
-                def get(self, path: str):
-                    def _dec(fn):
-                        self._routes.append(('GET', path, fn))
-                        return fn
-                    return _dec
-
-                def post(self, path: str):
-                    def _dec(fn):
-                        self._routes.append(('POST', path, fn))
-                        return fn
-                    return _dec
-
-                def _dispatch(self, method: str, target: str, headers=None, json_body=None) -> _Response:
-                    req = _Request(method, target, headers=headers, json_body=json_body)
-                    for route_method, route_path, fn in self._routes:
-                        if route_method != req.method:
-                            continue
-                        pattern = '^' + re.sub(r'\{([^/]+)\}', r'(?P<\1>[^/]+)', re.escape(route_path).replace(r'\{', '{').replace(r'\}', '}')) + '$'
-                        match = re.match(pattern, req.url.path)
-                        if match:
-                            sig = inspect.signature(fn)
-                            kwargs = dict(match.groupdict())
-                            if 'request' in sig.parameters:
-                                kwargs['request'] = req
-                            result = fn(**kwargs)
-                            if asyncio.iscoroutine(result):
-                                return asyncio.run(result)
-                            return result
-                    return _PlainTextResponse('Not Found\n', status_code=404)
-
-            fastapi_mod.FastAPI = _FastAPI
-            fastapi_mod.Request = _Request
-            responses_mod.Response = _Response
-            responses_mod.HTMLResponse = _HTMLResponse
-            responses_mod.JSONResponse = _JSONResponse
-            responses_mod.PlainTextResponse = _PlainTextResponse
-            responses_mod.RedirectResponse = _RedirectResponse
-            fastapi_mod.responses = responses_mod
-            sys.modules['fastapi'] = fastapi_mod
-            sys.modules['fastapi.responses'] = responses_mod
-
-
-_install_optional_stubs()
-
+import app as app_mod  # noqa: E402
+import jobs as jobs_mod  # noqa: E402
 from pool_on_solar.analysis import (  # noqa: E402
     exchange_vercel_oidc_for_gcp_access_token,
     run_daily_analysis,
@@ -255,12 +39,6 @@ from pool_on_solar.cache import (  # noqa: E402
     create_app_cache,
 )
 from pool_on_solar.config import AppConfig, load_config, parse_bool_env  # noqa: E402
-from pool_on_solar.oauth import (  # noqa: E402
-    build_authorization_url,
-    discover_energy_site_id,
-    exchange_code_for_tokens,
-    register_partner_domain,
-)
 from pool_on_solar.status import StatusCollector  # noqa: E402
 from pool_on_solar.storage import (  # noqa: E402
     LocalFileStateStore,
@@ -271,17 +49,12 @@ from pool_on_solar.tesla_fleet import (  # noqa: E402
     TOKEN_STATE_KEY,
     TeslaFleetClient,
     TokenData,
+    build_authorization_url,
+    discover_energy_site_id,
+    exchange_code_for_tokens,
+    register_partner_domain,
 )
 from pool_on_solar.vercel_schedules import VercelSchedulesClient  # noqa: E402
-
-
-def _load_module(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 class _FakeResponse:
@@ -331,22 +104,13 @@ class VercelConfigAndStorageTests(unittest.TestCase):
         self.assertIn('vercel-schedules', pyproject)
 
         vcfg = json.loads((REPO_ROOT / 'vercel.json').read_text(encoding='utf-8'))
-        self.assertIn('schedules', vcfg)
-        self.assertNotIn('crons', vcfg)
-        self.assertNotIn('rewrites', vcfg)
-        self.assertNotIn('functions', vcfg)
-        self.assertNotIn('fluid', vcfg)
-        self.assertEqual(
-            vcfg['schedules']['pool-on-solar'],
-            {'root': '.', 'entrypoint': 'jobs'},
-        )
+        self.assertEqual(vcfg, {'schedules': {'pool-on-solar': {'root': '.', 'entrypoint': 'jobs'}}})
 
     def test_all_python_files_compile_without_syntax_errors(self):
         for path in sorted(REPO_ROOT.rglob('*.py')):
-            if '.git' in path.parts:
+            if any(part in {'.git', '.venv', '__pycache__'} for part in path.parts):
                 continue
-            source = path.read_text(encoding='utf-8')
-            compile(source, str(path.relative_to(REPO_ROOT)), 'exec')
+            compile(path.read_text(encoding='utf-8'), str(path.relative_to(REPO_ROOT)), 'exec')
 
     def test_config_loading_and_bool_env(self):
         with patch.dict(os.environ, {'DRY_RUN': 'false'}):
@@ -445,7 +209,6 @@ class VercelConfigAndStorageTests(unittest.TestCase):
         cache.expire_tag('dashboard-status')
         self.assertIsNone(cache.get('k1'))
 
-        # If Runtime Cache raises, VercelRuntimeCache fails open to local MemoryCache
         class _BrokenRuntimeCache:
             def get(self, _key):
                 raise RuntimeError('sidecar unavailable')
@@ -506,7 +269,6 @@ class TeslaFleetAndAutomationTests(unittest.TestCase):
             ])
             with TeslaFleetClient('cid', store, http_client=fake_http, cache=cache) as c1:
                 self.assertEqual(c1.get_energy_site_id(), '2252243631420713')
-            # Second client hits cache without making another HTTP call
             with TeslaFleetClient('cid', store, http_client=_FakeHttpClient([]), cache=cache) as c2:
                 self.assertEqual(c2.get_energy_site_id(), '2252243631420713')
             self.assertEqual(len(fake_http.calls), 1)
@@ -514,7 +276,7 @@ class TeslaFleetAndAutomationTests(unittest.TestCase):
     def test_oauth_helpers(self):
         url = build_authorization_url(
             client_id='cid',
-            redirect_uri='https://hilo.steren.fr/oauth/callback',
+            redirect_uri='https://hilo.steren.fr/api/oauth/callback',
             state='s123',
         )
         self.assertIn('energy_device_data', url)
@@ -533,7 +295,7 @@ class TeslaFleetAndAutomationTests(unittest.TestCase):
             'cid',
             'csec',
             'NA_1',
-            'https://hilo.steren.fr/oauth/callback',
+            'https://hilo.steren.fr/api/oauth/callback',
             'https://fleet-api.prd.na.vn.cloud.tesla.com',
         )
         self.assertEqual(toks['refresh_token'], 'u-ref')
@@ -573,10 +335,8 @@ class TeslaFleetAndAutomationTests(unittest.TestCase):
             )
             self.assertEqual(res['status'], 'succeeded')
             self.assertEqual(res['execution_id'], 'exec-2')
-            # Switching a device invalidates the cached dashboard snapshot
             self.assertIsNone(cache.get(DASHBOARD_SNAPSHOT_CACHE_KEY))
 
-            # Redelivered executionId is skipped idempotently via cache
             dup = asyncio.run(
                 run_scheduled_automation(cfg, store, execution_id='exec-2', controller=mock_ctrl, cache=cache)
             )
@@ -584,7 +344,6 @@ class TeslaFleetAndAutomationTests(unittest.TestCase):
             self.assertEqual(dup['reason'], 'duplicate_execution')
             mock_ctrl.control_home.assert_awaited_once()
 
-            # Stale occurrence (> 15 min old) is skipped
             stale_ts = (
                 datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=30)
             ).isoformat()
@@ -739,19 +498,6 @@ class TeslaFleetAndAutomationTests(unittest.TestCase):
 
 
 class VercelWebAndJobFunctionsTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app_mod = _load_module('vercel_root_app', REPO_ROOT / 'app.py')
-        cls.jobs_mod = _load_module('vercel_jobs', REPO_ROOT / 'jobs.py')
-
-    def _call_app(self, app_obj, method: str, target: str, headers=None, json_body=None):
-        if hasattr(app_obj, '_dispatch'):
-            return app_obj._dispatch(method, target, headers=headers, json_body=json_body)
-        from fastapi.testclient import TestClient
-
-        with TestClient(app_obj, follow_redirects=False) as client:
-            return client.request(method, target, headers=headers, json=json_body)
-
     def test_static_frontend_assets(self):
         index_html = (REPO_ROOT / 'public' / 'index.html').read_text(encoding='utf-8')
         app_js = (REPO_ROOT / 'public' / 'app.js').read_text(encoding='utf-8')
@@ -762,7 +508,7 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
         self.assertIn('/api/status', app_js)
         self.assertIn('/api/scheduler/', app_js)
 
-    def test_web_function_dashboard_schedule_toggle_public_key_and_oauth(self):
+    def test_fastapi_endpoints_public_key_status_schedule_toggle_and_oauth(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             store = LocalFileStateStore(tmpdir)
             cfg = AppConfig()
@@ -832,7 +578,7 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
             ])
             pem = '-----BEGIN PUBLIC KEY-----\nTESTKEY\n-----END PUBLIC KEY-----\n'
 
-            app_obj = self.app_mod.create_app(
+            app_obj = app_mod.create_app(
                 config=cfg,
                 state_store=store,
                 collector=collector,
@@ -841,27 +587,25 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
                 public_key_loader=lambda: pem,
             )
 
-            with patch.dict(os.environ, {'OAUTH_ENABLED': 'true'}):
-                # Public key endpoint serves Tesla EC public key PEM
-                resp = self._call_app(app_obj, 'GET', '/.well-known/appspecific/com.tesla.3p.public-key.pem')
+            with (
+                patch.dict(os.environ, {'OAUTH_ENABLED': 'true'}),
+                TestClient(app_obj, base_url='https://hilo.steren.fr', follow_redirects=False) as client,
+            ):
+                resp = client.get('/.well-known/appspecific/com.tesla.3p.public-key.pem')
                 self.assertEqual(resp.status_code, 200)
                 self.assertEqual(resp.text, pem)
+                self.assertEqual(resp.headers.get('cache-control'), 'no-store')
 
-                # /api/status returns JSON snapshot
-                resp = self._call_app(app_obj, 'GET', '/api/status')
+                resp = client.get('/api/status')
                 self.assertEqual(resp.status_code, 200)
                 payload = resp.json()
                 self.assertEqual(payload['tesla']['solar_power'], 300)
                 self.assertEqual(payload['tesla']['battery_count'], 2)
                 self.assertEqual(payload['job_health']['scheduler']['state'], 'ENABLED')
 
-                # Pause schedule invokes Vercel Schedules toggle with forwarded x-vercel-oidc-token
-                resp = self._call_app(
-                    app_obj,
-                    'POST',
+                resp = client.post(
                     '/api/scheduler/pause',
                     headers={
-                        'Host': 'hilo.steren.fr',
                         'Origin': 'https://hilo.steren.fr',
                         'x-vercel-oidc-token': 'req-oidc-tok',
                     },
@@ -870,10 +614,7 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
                 self.assertEqual(resp.json()['scheduler']['state'], 'PAUSED')
                 self.assertEqual(toggled, [('pause', 'req-oidc-tok')])
 
-                # OAuth register, login, and callback (3 API endpoints)
-                resp = self._call_app(
-                    app_obj,
-                    'POST',
+                resp = client.post(
                     '/api/oauth/register',
                     headers={
                         'X-Forwarded-Host': 'hilo.steren.fr',
@@ -884,9 +625,7 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
                 self.assertEqual(resp.status_code, 200)
                 self.assertEqual(resp.json()['response']['domain'], 'hilo.steren.fr')
 
-                resp = self._call_app(
-                    app_obj,
-                    'GET',
+                resp = client.get(
                     '/api/oauth/login',
                     headers={
                         'X-Forwarded-Host': 'hilo.steren.fr',
@@ -896,12 +635,10 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
                 self.assertEqual(resp.status_code, 302)
                 state = parse_qs(urlparse(resp.headers['location']).query)['state'][0]
 
-                resp = self._call_app(
-                    app_obj,
-                    'GET',
+                # TestClient automatically sends the Secure HttpOnly tesla_oauth_state cookie set by /api/oauth/login
+                resp = client.get(
                     f'/api/oauth/callback?code=NA_ok&state={state}',
                     headers={
-                        'Cookie': f'tesla_oauth_state={state}',
                         'X-Forwarded-Host': 'hilo.steren.fr',
                         'X-Forwarded-Proto': 'https',
                     },
@@ -913,15 +650,11 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
                 self.assertEqual(store.get_json(TOKEN_STATE_KEY)['refresh_token'], 'secret-ref')
 
     def test_code_declared_schedule_jobs(self):
-        import vercel.schedules as vs
+        names = [s.name for s in get_registered_schedules()]
+        self.assertIn('automation', names)
+        self.assertIn('analysis', names)
 
-        registered = getattr(vs, '_registered', None)
-        if registered is not None:
-            names = [meta['name'] for meta, _ in registered]
-            self.assertIn('automation', names)
-            self.assertIn('analysis', names)
-
-        meta = vs.ScheduleMetadata(
+        meta = ScheduleMetadata(
             schedule_id='sched-1',
             execution_id='exec-1',
             name='pool-on-solar.automation',
@@ -934,16 +667,16 @@ class VercelWebAndJobFunctionsTests(unittest.TestCase):
             store = LocalFileStateStore(tmpdir)
             cache = MemoryCache()
             with (
-                patch.object(self.jobs_mod, 'create_state_store', return_value=store),
-                patch.object(self.jobs_mod, 'create_app_cache', return_value=cache),
-                patch.object(self.jobs_mod, 'load_config', return_value=AppConfig()),
+                patch.object(jobs_mod, 'create_state_store', return_value=store),
+                patch.object(jobs_mod, 'create_app_cache', return_value=cache),
+                patch.object(jobs_mod, 'load_config', return_value=AppConfig()),
                 patch.object(
-                    self.jobs_mod,
+                    jobs_mod,
                     'run_scheduled_automation',
                     new=AsyncMock(return_value={'status': 'skipped', 'reason': 'stale_occurrence'}),
                 ) as mock_run,
             ):
-                asyncio.run(self.jobs_mod.automation_job(meta))
+                asyncio.run(jobs_mod.automation_job(meta))
                 mock_run.assert_awaited_once()
                 self.assertEqual(mock_run.call_args.kwargs['execution_id'], 'exec-1')
 
