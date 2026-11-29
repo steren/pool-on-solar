@@ -1,6 +1,7 @@
 {
   "schedules": {
     "pool-on-solar": {
+      "runtime": "python",
       "root": ".",
       "entrypoint": "jobs"
     }

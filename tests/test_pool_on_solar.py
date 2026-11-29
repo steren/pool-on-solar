@@ -104,7 +104,10 @@ class VercelConfigAndStorageTests(unittest.TestCase):
         self.assertIn('vercel-schedules', pyproject)
 
         vcfg = json.loads((REPO_ROOT / 'vercel.json').read_text(encoding='utf-8'))
-        self.assertEqual(vcfg, {'schedules': {'pool-on-solar': {'root': '.', 'entrypoint': 'jobs'}}})
+        self.assertEqual(
+            vcfg,
+            {'schedules': {'pool-on-solar': {'runtime': 'python', 'root': '.', 'entrypoint': 'jobs'}}},
+        )
 
     def test_all_python_files_compile_without_syntax_errors(self):
         for path in sorted(REPO_ROOT.rglob('*.py')):

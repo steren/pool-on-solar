@@ -29,21 +29,18 @@ vercel blob create-store pool-on-solar --access private
 
 Connect the Blob store to the project so `BLOB_STORE_ID` (with automatic Vercel OIDC) or `BLOB_READ_WRITE_TOKEN` is injected. This stores only the rotating Tesla OAuth token (`tesla/token.json`).
 
-### 2. Generate a Tesla Fleet API EC key pair
+### 2. Generate a Tesla Fleet API EC key pair & attach domain
 
 ```bash
 openssl ecparam -name prime256v1 -genkey -noout -out private-key.pem
 openssl ec -in private-key.pem -pubout -out public-key.pem
-```
 
-Add the public key to Vercel environment variables and deploy so `https://<your-domain>/.well-known/appspecific/com.tesla.3p.public-key.pem` is live:
-
-```bash
-vercel env add TESLA_PUBLIC_KEY_PEM production < public-key.pem
+vercel env add TESLA_PUBLIC_KEY_PEM production --type config < public-key.pem
+vercel domains add <your-domain>
 vercel deploy --prod
 ```
 
-*(Attach your custom domain, e.g. `hilo.steren.fr`, in **Project Settings → Domains** or with `vercel domains add`.)*
+This publishes `https://<your-domain>/.well-known/appspecific/com.tesla.3p.public-key.pem`.
 
 ### 3. Register your Tesla Developer App & authorize
 
@@ -51,19 +48,23 @@ vercel deploy --prod
    - **Allowed Origin:** `https://<your-domain>`
    - **Allowed Redirect URI:** `https://<your-domain>/api/oauth/callback`
    - **Scope:** enable **Energy Product Information** (`energy_device_data`)
-2. Set the required Vercel environment variables (Production):
-   - `TESLA_CLIENT_ID`
-   - `TESLA_CLIENT_SECRET`
-   - `IAQUALINK_USER_ID`
-   - `IAQUALINK_PASSWORD`
-   - `OAUTH_ENABLED=true` *(temporarily for initial login)*
-   - *(Optional)* `ENERGY_SITE_ID` (saves one `/api/1/products` call per run)
-3. Redeploy (`vercel deploy --prod`), register your partner domain, and complete Tesla login:
+2. Set the required Production environment variables (each command prompts for its value so secrets stay out of shell history):
    ```bash
+   vercel env add TESLA_CLIENT_ID production --type config
+   vercel env add TESLA_CLIENT_SECRET production --type secret
+   vercel env add IAQUALINK_USER_ID production --type config
+   vercel env add IAQUALINK_PASSWORD production --type secret
+   printf 'true' | vercel env add OAUTH_ENABLED production --type config
+   # Optional (saves one /api/1/products call per run):
+   vercel env add ENERGY_SITE_ID production --type config
+   ```
+3. Deploy, register your partner domain, and complete Tesla login:
+   ```bash
+   vercel deploy --prod
    curl -X POST https://<your-domain>/api/oauth/register
    ```
    Then open `https://<your-domain>/api/oauth/login` in your browser. On callback, the rotating OAuth tokens are saved to Private Vercel Blob and your `energy_site_id` is returned in JSON.
-4. Disable the interactive OAuth routes and redeploy:
+4. Disable the OAuth endpoints and redeploy:
    ```bash
    vercel env rm OAUTH_ENABLED production
    vercel deploy --prod
@@ -71,23 +72,62 @@ vercel deploy --prod
 
 ### 4. Configure BigQuery credentials for daily analysis
 
-Set `POWER_TABLE_ID` (e.g. `pool-on-solar.hilo_tesla.power`) and `ENERGY_TABLE_ID` (e.g. `pool-on-solar.hilo_tesla.energy`), plus **one** GCP authentication method:
+Set the target BigQuery tables:
+
+```bash
+printf 'pool-on-solar.hilo_tesla.power' | vercel env add POWER_TABLE_ID production --type config
+printf 'pool-on-solar.hilo_tesla.energy' | vercel env add ENERGY_TABLE_ID production --type config
+```
+
+Then configure **one** GCP authentication method and redeploy (`vercel deploy --prod`):
 
 - **Option A — Keyless Vercel OIDC → GCP Workload Identity Federation (recommended):**
-  Configure a [GCP Workload Identity Pool & OIDC provider](https://cloud.google.com/iam/docs/workload-identity-federation-with-other-clouds#oidc) (see also [Vercel's GCP OIDC guide](https://vercel.com/docs/oidc/gcp)) trusting Vercel (`https://oidc.vercel.com/<your-team-slug>`) with a GCP service account granted `roles/bigquery.dataEditor`, then set:
-  - `GCP_PROJECT_ID`
-  - `GCP_PROJECT_NUMBER`
-  - `GCP_WORKLOAD_IDENTITY_POOL_ID`
-  - `GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID`
-  - `GCP_SERVICE_ACCOUNT_EMAIL`
+  Create a [GCP Workload Identity Pool & OIDC provider](https://cloud.google.com/iam/docs/workload-identity-federation-with-other-clouds#oidc) (see also [Vercel's GCP OIDC guide](https://vercel.com/docs/oidc/gcp)) trusting Vercel and grant `roles/bigquery.dataEditor` + `roles/iam.workloadIdentityUser` to your BigQuery service account:
+  ```bash
+  gcloud iam workload-identity-pools create vercel \
+    --project="<GCP_PROJECT_ID>" \
+    --location="global" \
+    --display-name="Vercel"
+
+  gcloud iam workload-identity-pools providers create-oidc vercel-oidc \
+    --project="<GCP_PROJECT_ID>" \
+    --location="global" \
+    --workload-identity-pool="vercel" \
+    --issuer-uri="https://oidc.vercel.com/<VERCEL_TEAM_SLUG>" \
+    --allowed-audiences="https://vercel.com/<VERCEL_TEAM_SLUG>" \
+    --attribute-mapping="google.subject=assertion.sub"
+
+  gcloud iam service-accounts add-iam-policy-binding "<GCP_SERVICE_ACCOUNT_EMAIL>" \
+    --project="<GCP_PROJECT_ID>" \
+    --role="roles/iam.workloadIdentityUser" \
+    --member="principal://iam.googleapis.com/projects/<GCP_PROJECT_NUMBER>/locations/global/workloadIdentityPools/vercel/subject/owner:<VERCEL_TEAM_SLUG>:project:pool-on-solar:environment:production"
+  ```
+  Then set the Vercel config variables and redeploy:
+  ```bash
+  vercel env add GCP_PROJECT_ID production --type config
+  vercel env add GCP_PROJECT_NUMBER production --type config
+  printf 'vercel' | vercel env add GCP_WORKLOAD_IDENTITY_POOL_ID production --type config
+  printf 'vercel-oidc' | vercel env add GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID production --type config
+  vercel env add GCP_SERVICE_ACCOUNT_EMAIL production --type config
+  vercel deploy --prod
+  ```
 - **Option B — Service Account JSON secret:**
-  Store a JSON key for a least-privilege BigQuery service account (`roles/bigquery.dataEditor`) in the `GOOGLE_SERVICE_ACCOUNT_JSON` Vercel Secret environment variable.
+  Store a JSON key for a least-privilege BigQuery service account (`roles/bigquery.dataEditor`) and redeploy:
+  ```bash
+  vercel env add GOOGLE_SERVICE_ACCOUNT_JSON production --type secret < service-account-key.json
+  vercel deploy --prod
+  ```
 
-### 5. Protecting the dashboard
+### 5. Protecting the deployment
 
-Enable **Vercel Deployment Protection** (Vercel Authentication) in **Project Settings → Deployment Protection** to restrict access to the dashboard and API routes to your Vercel team/account.
+Enable **Vercel Deployment Protection** (Vercel Authentication) on all deployments (including Production) via CLI:
 
-*(During initial Tesla partner domain registration in step 3, Tesla must be able to fetch `/.well-known/appspecific/com.tesla.3p.public-key.pem` — either complete step 3 before enabling Production Deployment Protection, or allow that path via Deployment Protection Exceptions.)*
+```bash
+printf '{"ssoProtection":{"deploymentType":"all"}}' \
+  | vercel api /v9/projects/pool-on-solar -X PATCH --input -
+```
+
+*(Complete step 3 before enabling Production Deployment Protection so Tesla can fetch `/.well-known/appspecific/com.tesla.3p.public-key.pem` during partner registration.)*
 
 ## Configuration Reference
 
@@ -119,5 +159,6 @@ Edit [config.json](config.json) (or pass a JSON string in `POOL_CONFIG_JSON`) to
 python3 -m venv .venv
 .venv/bin/pip install .
 .venv/bin/python -m unittest discover -s tests -v
+vercel env pull .env.local
 vercel dev
 ```
